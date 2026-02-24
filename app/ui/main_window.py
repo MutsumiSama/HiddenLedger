@@ -34,7 +34,7 @@ from app.services.transaction_service import (
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("离线记账助手")
+        self.setWindowTitle("藏帐")
         self.resize(1100, 700)
 
         self.last_type = "收入"

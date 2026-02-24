@@ -159,20 +159,20 @@ def _build_report_html(
     <html>
       <head>
         <style>
-          body {{ font-family: 'Microsoft YaHei'; font-size: 10.5pt; }}
-          h1 {{ font-size: 18pt; margin-bottom: 8pt; }}
+          body {{ font-family: 'Microsoft YaHei'; font-size: 9.5pt; }}
+          h1 {{ font-size: 12pt; margin-bottom: 6pt; }}
           .summary {{ display: table; width: 100%; margin-bottom: 12pt; }}
           .summary .cell {{ display: table-cell; width: 33%; text-align: center; }}
-          .summary .label {{ font-size: 10pt; color: #555; }}
-          .summary .value {{ font-size: 16pt; font-weight: bold; margin-top: 4pt; }}
-          .section-title {{ font-size: 12pt; font-weight: bold; margin: 10pt 0 6pt; }}
+          .summary .label {{ font-size: 9pt; color: #555; }}
+          .summary .value {{ font-size: 11pt; font-weight: bold; margin-top: 3pt; }}
+          .section-title {{ font-size: 10pt; font-weight: bold; margin: 8pt 0 4pt; }}
           ul {{ margin: 0 0 10pt 16pt; }}
-          table {{ width: 100%; border-collapse: collapse; }}
-          th, td {{ border: 1px solid #888; padding: 4pt 6pt; }}
+          table {{ width: 100%; border-collapse: collapse; font-size: 8.8pt; }}
+          th, td {{ border: 1px solid #888; padding: 3pt 4pt; }}
           th {{ background: #f2f2f2; }}
           td.amount {{ text-align: right; white-space: nowrap; }}
           td.note {{ word-break: break-all; }}
-          .footer {{ margin-top: 12pt; font-size: 9pt; color: #555; }}
+          .footer {{ margin-top: 10pt; font-size: 8pt; color: #555; }}
         </style>
       </head>
       <body>
@@ -237,7 +237,7 @@ def export_monthly_report_pdf(
     printer.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout.Millimeter)
 
     doc = QTextDocument()
-    doc.setDefaultFont(QFont("Microsoft YaHei", 10))
+    doc.setDefaultFont(QFont("Microsoft YaHei", 9))
 
     exported_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     doc.setHtml(_build_report_html(stats, transactions, exported_at))
