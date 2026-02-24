@@ -4,8 +4,8 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QMarginsF, QSizeF
-from PySide6.QtGui import QFont, QPageLayout, QTextDocument
+from PySide6.QtCore import QMarginsF, QRectF, QSizeF, Qt
+from PySide6.QtGui import QFont, QFontMetricsF, QPageLayout, QPainter, QTextDocument, QTextOption
 from PySide6.QtPrintSupport import QPrinter
 
 from app.models.transaction import Transaction
@@ -47,11 +47,6 @@ def _build_summary_html(stats: MonthlyStats) -> str:
     income_text = _format_amount(stats.income_cents)
     expense_text = _format_amount(stats.expense_cents)
     balance_text = _format_amount(stats.balance_cents)
-
-    top_items_html = "\n".join(top_lines)
-    rows_html = "\n".join(rows)
-    if not rows_html:
-        rows_html = '<tr><td colspan="5" style="text-align:center;">本月暂无记录</td></tr>'
 
     return f"""
     <html>
@@ -117,116 +112,19 @@ def export_monthly_summary_pdf(
     return output_path
 
 
-def _build_report_html(
-    stats: MonthlyStats,
-    transactions: list[Transaction],
-    exported_at: str,
-) -> str:
-    top_lines = []
-    if stats.top_expense:
-        for category, amount_cents, ratio in stats.top_expense:
-            line = (
-                f"{escape(category)}: {_format_amount(amount_cents)} 元"
-                f" ({ratio * 100:.1f}%)"
-            )
-            top_lines.append(f"<li>{escape(line)}</li>")
-    else:
-        top_lines.append("<li>暂无支出</li>")
-
-    top_items_html = "\n".join(top_lines)
-
-    rows = []
-    for tx in transactions:
-        rows.append(
-            "<tr>"
-            f"<td>{escape(tx.ts)}</td>"
-            f"<td>{escape(tx.type)}</td>"
-            f"<td class='amount'>{_format_amount(tx.amount_cents)}</td>"
-            f"<td>{escape(tx.category)}</td>"
-            f"<td class='note'>{escape(tx.note) if tx.note else ''}</td>"
-            "</tr>"
-        )
-    rows_html = "\n".join(rows)
-    if not rows_html:
-        rows_html = '<tr><td colspan="5" style="text-align:center;">本月暂无记录</td></tr>'
-
-    month_text = f"{stats.year:04d}年{stats.month:02d}月"
-    income_text = _format_amount(stats.income_cents)
-    expense_text = _format_amount(stats.expense_cents)
-    balance_text = _format_amount(stats.balance_cents)
-
-    return f"""
-    <html>
-      <head>
-        <style>
-          body {{ font-family: 'Microsoft YaHei'; font-size: 9.5pt; }}
-          h1 {{ font-size: 12pt; margin-bottom: 6pt; }}
-          .summary {{ display: table; width: 100%; margin-bottom: 12pt; }}
-          .summary .cell {{ display: table-cell; width: 33%; text-align: center; }}
-          .summary .label {{ font-size: 9pt; color: #555; }}
-          .summary .value {{ font-size: 11pt; font-weight: bold; margin-top: 3pt; }}
-          .section-title {{ font-size: 10pt; font-weight: bold; margin: 8pt 0 4pt; }}
-          ul {{ margin: 0 0 10pt 16pt; }}
-          table {{ width: 100%; border-collapse: collapse; font-size: 8.8pt; }}
-          th, td {{ border: 1px solid #888; padding: 3pt 4pt; }}
-          th {{ background: #f2f2f2; }}
-          td.amount {{ text-align: right; white-space: nowrap; }}
-          td.note {{ word-break: break-all; }}
-          .footer {{ margin-top: 10pt; font-size: 8pt; color: #555; }}
-        </style>
-      </head>
-      <body>
-        <h1>藏帐 HiddenLedger · {month_text}月报</h1>
-        <div class="summary">
-          <div class="cell">
-            <div class="label">本月收入总额</div>
-            <div class="value">{income_text}</div>
-          </div>
-          <div class="cell">
-            <div class="label">本月支出总额</div>
-            <div class="value">{expense_text}</div>
-          </div>
-          <div class="cell">
-            <div class="label">本月净利润</div>
-            <div class="value">{balance_text}</div>
-          </div>
-        </div>
-
-        <div class="section-title">Top3 支出类别</div>
-        <ul>
-          {top_items_html}
-        </ul>
-
-        <div class="section-title">本月明细</div>
-        <table>
-          <thead>
-            <tr>
-              <th>日期</th>
-              <th>类型</th>
-              <th>金额</th>
-              <th>类别</th>
-              <th>备注</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows_html}
-          </tbody>
-        </table>
-
-        <div class="footer">
-          <div>导出时间：{escape(exported_at)}</div>
-          <div>本报表由藏帐 HiddenLedger 离线生成，数据未上传网络</div>
-        </div>
-      </body>
-    </html>
-    """
-
-
 def export_monthly_report_pdf(
     stats: MonthlyStats,
     transactions: list[Transaction],
     output_dir: Path,
 ) -> Path:
+    # Font sizes in points for printable layout
+    TITLE_PT = 12
+    SUMMARY_LABEL_PT = 9
+    SUMMARY_VALUE_PT = 11
+    TABLE_HEADER_PT = 9
+    TABLE_BODY_PT = 9
+    FOOTER_PT = 8
+
     output_dir.mkdir(parents=True, exist_ok=True)
     filename = f"hiddenledger_{stats.year:04d}_{stats.month:02d}_report.pdf"
     output_path = _resolve_unique_path(output_dir, filename)
@@ -236,15 +134,164 @@ def export_monthly_report_pdf(
     printer.setOutputFileName(str(output_path))
     printer.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout.Millimeter)
 
-    doc = QTextDocument()
-    doc.setDefaultFont(QFont("Microsoft YaHei", 9))
+    painter = QPainter(printer)
+    try:
+        page_rect = printer.pageRect(QPrinter.Point)
+        left = page_rect.left()
+        right = page_rect.right()
+        top = page_rect.top()
+        bottom = page_rect.bottom()
+        width = page_rect.width()
 
-    exported_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-    doc.setHtml(_build_report_html(stats, transactions, exported_at))
+        title_font = QFont("Microsoft YaHei", TITLE_PT, QFont.Bold)
+        summary_label_font = QFont("Microsoft YaHei", SUMMARY_LABEL_PT)
+        summary_value_font = QFont("Microsoft YaHei", SUMMARY_VALUE_PT, QFont.Bold)
+        section_font = QFont("Microsoft YaHei", SUMMARY_LABEL_PT, QFont.Bold)
+        table_header_font = QFont("Microsoft YaHei", TABLE_HEADER_PT, QFont.Bold)
+        table_body_font = QFont("Microsoft YaHei", TABLE_BODY_PT)
+        footer_font = QFont("Microsoft YaHei", FOOTER_PT)
 
-    page_rect = printer.pageRect(QPrinter.Point)
-    doc.setPageSize(QSizeF(page_rect.width(), page_rect.height()))
-    doc.print_(printer)
+        title_fm = QFontMetricsF(title_font)
+        summary_label_fm = QFontMetricsF(summary_label_font)
+        summary_value_fm = QFontMetricsF(summary_value_font)
+        section_fm = QFontMetricsF(section_font)
+        header_fm = QFontMetricsF(table_header_font)
+        body_fm = QFontMetricsF(table_body_font)
+        footer_fm = QFontMetricsF(footer_font)
+
+        def gap(base: int) -> int:
+            return max(2, int(base * 0.7))
+
+        y = top
+
+        painter.setFont(title_font)
+        title = f"藏帐 HiddenLedger · {stats.year:04d}年{stats.month:02d}月月报"
+        painter.drawText(left, y + title_fm.ascent(), title)
+        y += int(title_fm.height()) + gap(10)
+
+        summary_height = int(summary_label_fm.height() + summary_value_fm.height() + gap(4))
+        col_w = width / 3
+
+        def draw_summary(col_index: int, label: str, value: str) -> None:
+            x = left + col_w * col_index
+            painter.setFont(summary_label_font)
+            painter.drawText(
+                QRectF(x, y, col_w, summary_label_fm.height() + 2),
+                Qt.AlignHCenter | Qt.AlignTop,
+                label,
+            )
+            painter.setFont(summary_value_font)
+            painter.drawText(
+                QRectF(x, y + summary_label_fm.height() + gap(2), col_w, summary_value_fm.height() + 2),
+                Qt.AlignHCenter | Qt.AlignTop,
+                value,
+            )
+
+        draw_summary(0, "本月收入总额", _format_amount(stats.income_cents))
+        draw_summary(1, "本月支出总额", _format_amount(stats.expense_cents))
+        draw_summary(2, "本月净利润", _format_amount(stats.balance_cents))
+
+        y += summary_height + gap(10)
+
+        painter.setFont(section_font)
+        painter.drawText(left, y + section_fm.ascent(), "Top3 支出类别")
+        y += int(section_fm.height()) + gap(6)
+
+        painter.setFont(table_body_font)
+        if stats.top_expense:
+            for category, amount_cents, ratio in stats.top_expense:
+                text = f"{category}: {_format_amount(amount_cents)} 元 ({ratio * 100:.1f}%)"
+                painter.drawText(left + 12, y + body_fm.ascent(), text)
+                y += int(body_fm.height()) + gap(4)
+        else:
+            painter.drawText(left + 12, y + body_fm.ascent(), "暂无支出")
+            y += int(body_fm.height()) + gap(4)
+
+        y += gap(6)
+
+        painter.setFont(section_font)
+        painter.drawText(left, y + section_fm.ascent(), "本月明细")
+        y += int(section_fm.height()) + gap(4)
+
+        col_date = width * 0.16
+        col_type = width * 0.12
+        col_amount = width * 0.16
+        col_category = width * 0.18
+        col_note = width - (col_date + col_type + col_amount + col_category)
+
+        col_x = [
+            left,
+            left + col_date,
+            left + col_date + col_type,
+            left + col_date + col_type + col_amount,
+            left + col_date + col_type + col_amount + col_category,
+        ]
+        col_w = [col_date, col_type, col_amount, col_category, col_note]
+
+        header_h = max(int(header_fm.height() + 8), 20)
+        row_h_base = max(int(body_fm.height() + 6), 18)
+
+        painter.setFont(table_header_font)
+        headers = ["日期", "类型", "金额", "类别", "备注"]
+        for i, title in enumerate(headers):
+            rect = QRectF(col_x[i], y, col_w[i], header_h)
+            painter.drawRect(rect)
+            painter.drawText(rect, Qt.AlignCenter, title)
+        y += header_h
+
+        painter.setFont(table_body_font)
+        option = QTextOption()
+        option.setWrapMode(QTextOption.WordWrap)
+        for tx in transactions:
+            note_text = tx.note or ""
+            note_rect = QRectF(col_x[4] + 4, y + 2, col_w[4] - 8, 1000)
+            note_height = body_fm.boundingRect(note_rect, Qt.TextWordWrap, note_text).height()
+            row_h = max(row_h_base, int(note_height) + 6)
+
+            row_rect = QRectF(left, y, width, row_h)
+            painter.drawRect(row_rect)
+            for idx in range(1, len(col_x)):
+                painter.drawLine(
+                    int(col_x[idx]),
+                    int(y),
+                    int(col_x[idx]),
+                    int(y + row_h),
+                )
+
+            cells = [
+                tx.ts,
+                tx.type,
+                _format_amount(tx.amount_cents),
+                tx.category,
+                note_text,
+            ]
+            for i, text in enumerate(cells):
+                rect = QRectF(col_x[i] + 4, y + 2, col_w[i] - 8, row_h - 4)
+                if i == 2:
+                    painter.drawText(rect, Qt.AlignRight | Qt.AlignVCenter, text)
+                elif i == 4:
+                    painter.drawText(rect, text, option)
+                else:
+                    painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, text)
+
+            y += row_h
+            if y + row_h_base + footer_fm.height() * 2 > bottom:
+                break
+
+        footer_text = datetime.now().strftime("%Y-%m-%d %H:%M")
+        footer_lines = [
+            f"导出时间：{footer_text}",
+            "本报表由藏帐 HiddenLedger 离线生成，数据未上传网络",
+        ]
+        footer_total_h = int(footer_fm.height() * len(footer_lines) + gap(4))
+        footer_y = max(y + gap(8), bottom - footer_total_h)
+
+        painter.setFont(footer_font)
+        for line in footer_lines:
+            painter.drawText(left, footer_y + footer_fm.ascent(), line)
+            footer_y += int(footer_fm.height()) + gap(2)
+    finally:
+        painter.end()
 
     return output_path
 
