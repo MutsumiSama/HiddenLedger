@@ -1,7 +1,7 @@
 ﻿from __future__ import annotations
 
-from PySide6.QtCore import Qt, QDate, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt, QDate, QTimer, QUrl
+from PySide6.QtGui import QFont, QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.config import EXPORTS_DIR
-from app.services.export_service import export_monthly_summary_pdf
+from app.services.export_service import export_monthly_report_pdf
 from app.services.stats_service import get_monthly_stats
 from app.services.transaction_service import (
     ValidationError,
@@ -68,7 +68,7 @@ class MainWindow(QMainWindow):
 
         layout.addLayout(self._build_metric("本月收入总额", self.overview_income_value))
         layout.addLayout(self._build_metric("本月支出总额", self.overview_expense_value))
-        layout.addLayout(self._build_metric("本月利润", self.overview_profit_value))
+        layout.addLayout(self._build_metric("本月净利润", self.overview_profit_value))
 
         parent_layout.addWidget(self.overview_box)
 
@@ -133,7 +133,7 @@ class MainWindow(QMainWindow):
         self.input_category.returnPressed.connect(self._handle_submit)
         self.input_note.returnPressed.connect(self._handle_submit)
 
-        self.export_btn = QPushButton("导出本月家庭群展示版")
+        self.export_btn = QPushButton("导出月报（PDF）")
         self.export_btn.clicked.connect(self._handle_export_current_month)
 
         entry_layout.addLayout(form)
@@ -212,15 +212,23 @@ class MainWindow(QMainWindow):
     def _handle_export_current_month(self) -> None:
         date = QDate.currentDate()
         stats = get_monthly_stats(date.year(), date.month())
-        if stats.income_cents == 0 and stats.expense_cents == 0:
+        transactions = list(get_transactions_for_month(date.year(), date.month()))
+        if not transactions:
             QMessageBox.information(self, "提示", "该月无数据，无法导出")
             return
         try:
-            output_path = export_monthly_summary_pdf(stats, EXPORTS_DIR)
+            output_path = export_monthly_report_pdf(stats, transactions, EXPORTS_DIR)
         except Exception as exc:
             QMessageBox.critical(self, "错误", f"导出失败：{exc}")
             return
-        QMessageBox.information(self, "成功", f"已导出：{output_path}")
+        msg = QMessageBox(self)
+        msg.setWindowTitle("成功")
+        msg.setText(f"已导出：{output_path}")
+        open_btn = msg.addButton("打开所在文件夹", QMessageBox.ActionRole)
+        msg.addButton("确定", QMessageBox.AcceptRole)
+        msg.exec()
+        if msg.clickedButton() == open_btn:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(output_path.parent)))
 
     def refresh_workbench(self) -> None:
         date = QDate.currentDate()
