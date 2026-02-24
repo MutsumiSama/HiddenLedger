@@ -1,8 +1,10 @@
 ﻿from __future__ import annotations
 
+from html import escape
 from pathlib import Path
 
-from PySide6.QtGui import QFont, QPainter
+from PySide6.QtCore import QMarginsF, QSizeF
+from PySide6.QtGui import QFont, QPageLayout, QTextDocument
 from PySide6.QtPrintSupport import QPrinter
 
 from app.services.stats_service import MonthlyStats
@@ -25,6 +27,52 @@ def build_family_summary_text(stats: MonthlyStats) -> str:
     )
 
 
+def _build_html(stats: MonthlyStats) -> str:
+    top_lines = []
+    if stats.top_expense:
+        for category, amount_cents, ratio in stats.top_expense:
+            line = (
+                f"{escape(category)}: {_format_amount(amount_cents)} 元"
+                f" ({ratio * 100:.1f}%)"
+            )
+            top_lines.append(f"<li>{escape(line)}</li>")
+    else:
+        top_lines.append("<li>暂无支出</li>")
+
+    summary = build_family_summary_text(stats)
+
+    top_items_html = "\n".join(top_lines)
+    month_text = f"{stats.year:04d}-{stats.month:02d}"
+    income_text = _format_amount(stats.income_cents)
+    expense_text = _format_amount(stats.expense_cents)
+    balance_text = _format_amount(stats.balance_cents)
+
+    return f"""
+    <html>
+      <head>
+        <style>
+          body {{ font-family: 'Microsoft YaHei'; font-size: 12pt; }}
+          h1 {{ font-size: 18pt; margin-bottom: 12pt; }}
+          .block {{ margin-bottom: 10pt; }}
+          ul {{ margin: 4pt 0 10pt 16pt; }}
+        </style>
+      </head>
+      <body>
+        <h1>家庭月度收支摘要</h1>
+        <div class="block">月份：{month_text}</div>
+        <div class="block">收入：{income_text} 元</div>
+        <div class="block">支出：{expense_text} 元</div>
+        <div class="block">结余：{balance_text} 元</div>
+        <div class="block">Top3 支出类别：</div>
+        <ul>
+          {top_items_html}
+        </ul>
+        <div class="block">{escape(summary)}</div>
+      </body>
+    </html>
+    """
+
+
 def export_monthly_summary_pdf(
     stats: MonthlyStats,
     output_dir: Path,
@@ -36,47 +84,15 @@ def export_monthly_summary_pdf(
     printer = QPrinter(QPrinter.HighResolution)
     printer.setOutputFormat(QPrinter.PdfFormat)
     printer.setOutputFileName(str(output_path))
-    printer.setPageMargins(20, 20, 20, 20, QPrinter.Millimeter)
+    printer.setPageMargins(QMarginsF(20, 20, 20, 20), QPageLayout.Millimeter)
 
-    painter = QPainter(printer)
-    try:
-        title_font = QFont("Microsoft YaHei", 18, QFont.Bold)
-        body_font = QFont("Microsoft YaHei", 12)
+    doc = QTextDocument()
+    doc.setDefaultFont(QFont("Microsoft YaHei", 12))
+    doc.setHtml(_build_html(stats))
 
-        y = 80
-        painter.setFont(title_font)
-        painter.drawText(80, y, "家庭月度收支摘要")
-
-        painter.setFont(body_font)
-        y += 60
-        painter.drawText(80, y, f"月份：{stats.year:04d}-{stats.month:02d}")
-        y += 40
-        painter.drawText(80, y, f"收入：{_format_amount(stats.income_cents)} 元")
-        y += 30
-        painter.drawText(80, y, f"支出：{_format_amount(stats.expense_cents)} 元")
-        y += 30
-        painter.drawText(80, y, f"结余：{_format_amount(stats.balance_cents)} 元")
-
-        y += 50
-        painter.drawText(80, y, "Top3 支出类别：")
-        y += 30
-        if stats.top_expense:
-            for category, amount_cents, ratio in stats.top_expense:
-                painter.drawText(
-                    100,
-                    y,
-                    f"- {category}: {_format_amount(amount_cents)} 元 ({ratio * 100:.1f}%)",
-                )
-                y += 26
-        else:
-            painter.drawText(100, y, "- 暂无支出")
-            y += 26
-
-        y += 40
-        summary = build_family_summary_text(stats)
-        painter.drawText(80, y, summary)
-    finally:
-        painter.end()
+    page_rect = printer.pageRect(QPrinter.Point)
+    doc.setPageSize(QSizeF(page_rect.width(), page_rect.height()))
+    doc.print_(printer)
 
     return output_path
 
