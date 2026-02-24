@@ -7,6 +7,8 @@ from pathlib import Path
 from PySide6.QtCore import QMarginsF, QRectF, QSizeF, Qt
 from PySide6.QtGui import QFont, QPageLayout, QPainter, QTextDocument, QTextOption
 from PySide6.QtPrintSupport import QPrinter
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font
 
 from app.models.transaction import Transaction
 from app.services.stats_service import MonthlyStats
@@ -322,6 +324,111 @@ def export_monthly_report_pdf(
     finally:
         painter.end()
 
+    return output_path
+
+
+def export_monthly_report_excel(
+    stats: MonthlyStats,
+    transactions: list[Transaction],
+    output_dir: Path,
+) -> Path:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"hiddenledger_{stats.year:04d}_{stats.month:02d}_report.xlsx"
+    output_path = _resolve_unique_path(output_dir, filename)
+
+    wb = Workbook()
+    summary_ws = wb.active
+    summary_ws.title = "Summary"
+
+    title = f"藏帐 HiddenLedger · {stats.year:04d}年{stats.month:02d}月月报"
+    summary_ws.merge_cells("A1:D1")
+    title_cell = summary_ws["A1"]
+    title_cell.value = title
+    title_cell.font = Font(size=14, bold=True)
+    title_cell.alignment = Alignment(horizontal="center")
+
+    summary_ws["A3"].value = "收入"
+    summary_ws["A4"].value = "支出"
+    summary_ws["A5"].value = "净利润"
+    summary_ws["B3"].value = stats.income_cents / 100
+    summary_ws["B4"].value = stats.expense_cents / 100
+    summary_ws["B5"].value = stats.balance_cents / 100
+    for cell in ("B3", "B4", "B5"):
+        summary_ws[cell].number_format = "0.00"
+        summary_ws[cell].alignment = Alignment(horizontal="right")
+
+    summary_ws["A7"].value = "Top3 支出类别"
+    summary_ws["A7"].font = Font(bold=True)
+    summary_ws["A8"].value = "类别"
+    summary_ws["B8"].value = "金额"
+    summary_ws["C8"].value = "占比"
+    for cell in ("A8", "B8", "C8"):
+        summary_ws[cell].font = Font(bold=True)
+
+    top_rows = stats.top_expense or []
+    for idx in range(3):
+        row = 9 + idx
+        if idx < len(top_rows):
+            category, amount_cents, ratio = top_rows[idx]
+            summary_ws[f"A{row}"].value = category
+            summary_ws[f"B{row}"].value = amount_cents / 100
+            summary_ws[f"C{row}"].value = ratio
+            summary_ws[f"B{row}"].number_format = "0.00"
+            summary_ws[f"C{row}"].number_format = "0.0%"
+            summary_ws[f"B{row}"].alignment = Alignment(horizontal="right")
+            summary_ws[f"C{row}"].alignment = Alignment(horizontal="right")
+        else:
+            summary_ws[f"A{row}"].value = "-"
+            summary_ws[f"B{row}"].value = "-"
+            summary_ws[f"C{row}"].value = "-"
+
+    exported_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+    summary_ws["A13"].value = "导出时间"
+    summary_ws["B13"].value = exported_at
+    summary_ws["A14"].value = "离线声明"
+    summary_ws["B14"].value = "本报表由藏帐 HiddenLedger 离线生成，数据未上传网络"
+
+    summary_ws.column_dimensions["A"].width = 18
+    summary_ws.column_dimensions["B"].width = 18
+    summary_ws.column_dimensions["C"].width = 12
+    summary_ws.column_dimensions["D"].width = 30
+
+    details_ws = wb.create_sheet("Details")
+    headers = ["日期", "类型", "金额", "类别", "备注"]
+    details_ws.append(headers)
+    for col in range(1, len(headers) + 1):
+        cell = details_ws.cell(row=1, column=col)
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center")
+
+    sorted_transactions = sorted(
+        transactions, key=lambda tx: (tx.ts, tx.id)
+    )
+    for tx in sorted_transactions:
+        details_ws.append(
+            [
+                tx.ts,
+                tx.type,
+                tx.amount_cents / 100,
+                tx.category,
+                tx.note,
+            ]
+        )
+
+    amount_col = 3
+    for row in range(2, 2 + len(sorted_transactions)):
+        cell = details_ws.cell(row=row, column=amount_col)
+        cell.number_format = "0.00"
+        cell.alignment = Alignment(horizontal="right")
+
+    details_ws.column_dimensions["A"].width = 14
+    details_ws.column_dimensions["B"].width = 10
+    details_ws.column_dimensions["C"].width = 12
+    details_ws.column_dimensions["D"].width = 14
+    details_ws.column_dimensions["E"].width = 32
+    details_ws.freeze_panes = "A2"
+
+    wb.save(output_path)
     return output_path
 
 

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.config import EXPORTS_DIR
-from app.services.export_service import export_monthly_report_pdf
+from app.services.export_service import export_monthly_report_excel, export_monthly_report_pdf
 from app.services.stats_service import get_monthly_stats
 from app.services.transaction_service import (
     ValidationError,
@@ -136,9 +136,13 @@ class MainWindow(QMainWindow):
         self.export_btn = QPushButton("导出月报（PDF）")
         self.export_btn.clicked.connect(self._handle_export_current_month)
 
+        self.export_excel_btn = QPushButton("导出月报（Excel）")
+        self.export_excel_btn.clicked.connect(self._handle_export_current_month_excel)
+
         entry_layout.addLayout(form)
         entry_layout.addWidget(self.submit_btn)
         entry_layout.addWidget(self.export_btn)
+        entry_layout.addWidget(self.export_excel_btn)
         entry_layout.addStretch(1)
 
         content_layout.addWidget(table_box, stretch=3)
@@ -218,6 +222,27 @@ class MainWindow(QMainWindow):
             return
         try:
             output_path = export_monthly_report_pdf(stats, transactions, EXPORTS_DIR)
+        except Exception as exc:
+            QMessageBox.critical(self, "错误", f"导出失败：{exc}")
+            return
+        msg = QMessageBox(self)
+        msg.setWindowTitle("成功")
+        msg.setText(f"已导出：{output_path}")
+        open_btn = msg.addButton("打开所在文件夹", QMessageBox.ActionRole)
+        msg.addButton("确定", QMessageBox.AcceptRole)
+        msg.exec()
+        if msg.clickedButton() == open_btn:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(output_path.parent)))
+
+    def _handle_export_current_month_excel(self) -> None:
+        date = QDate.currentDate()
+        stats = get_monthly_stats(date.year(), date.month())
+        transactions = list(get_transactions_for_month(date.year(), date.month()))
+        if not transactions:
+            QMessageBox.information(self, "提示", "该月无数据，无法导出")
+            return
+        try:
+            output_path = export_monthly_report_excel(stats, transactions, EXPORTS_DIR)
         except Exception as exc:
             QMessageBox.critical(self, "错误", f"导出失败：{exc}")
             return
