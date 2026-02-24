@@ -5,7 +5,7 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QMarginsF, QRectF, QSizeF, Qt
-from PySide6.QtGui import QFont, QFontMetricsF, QPageLayout, QPainter, QTextDocument, QTextOption
+from PySide6.QtGui import QFont, QPageLayout, QPainter, QTextDocument, QTextOption
 from PySide6.QtPrintSupport import QPrinter
 
 from app.models.transaction import Transaction
@@ -136,7 +136,9 @@ def export_monthly_report_pdf(
 
     painter = QPainter(printer)
     try:
-        page_rect = printer.pageRect(QPrinter.Point)
+        footer_line_1 = f"导出时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}"
+        footer_line_2 = "本报表由藏帐 HiddenLedger 离线生成，数据未上传网络"
+        page_rect = printer.pageRect(QPrinter.DevicePixel)
         left = page_rect.left()
         right = page_rect.right()
         top = page_rect.top()
@@ -151,18 +153,37 @@ def export_monthly_report_pdf(
         table_body_font = QFont("Microsoft YaHei", TABLE_BODY_PT)
         footer_font = QFont("Microsoft YaHei", FOOTER_PT)
 
-        title_fm = QFontMetricsF(title_font)
-        summary_label_fm = QFontMetricsF(summary_label_font)
-        summary_value_fm = QFontMetricsF(summary_value_font)
-        section_fm = QFontMetricsF(section_font)
-        header_fm = QFontMetricsF(table_header_font)
-        body_fm = QFontMetricsF(table_body_font)
-        footer_fm = QFontMetricsF(footer_font)
+        def metrics_for(font: QFont):
+            painter.setFont(font)
+            return painter.fontMetrics()
+
+        title_fm = metrics_for(title_font)
+        summary_label_fm = metrics_for(summary_label_font)
+        summary_value_fm = metrics_for(summary_value_font)
+        section_fm = metrics_for(section_font)
+        header_fm = metrics_for(table_header_font)
+        body_fm = metrics_for(table_body_font)
+        footer_fm = metrics_for(footer_font)
 
         def gap(base: int) -> int:
             return max(2, int(base * 0.7))
 
         y = top
+
+        def footer_height() -> int:
+            return int(footer_fm.height() * 2 + gap(4))
+
+        def bottom_limit(current_top: int) -> int:
+            return bottom - footer_height()
+
+        def draw_table_header(current_y: int) -> int:
+            painter.setFont(table_header_font)
+            headers = ["日期", "类型", "金额", "类别", "备注"]
+            for i, title in enumerate(headers):
+                rect = QRectF(col_x[i], current_y, col_w[i], header_h)
+                painter.drawRect(rect)
+                painter.drawText(rect, Qt.AlignCenter, title)
+            return current_y + header_h
 
         painter.setFont(title_font)
         title = f"藏帐 HiddenLedger · {stats.year:04d}年{stats.month:02d}月月报"
@@ -231,22 +252,36 @@ def export_monthly_report_pdf(
         header_h = max(int(header_fm.height() + 8), 20)
         row_h_base = max(int(body_fm.height() + 6), 18)
 
-        painter.setFont(table_header_font)
-        headers = ["日期", "类型", "金额", "类别", "备注"]
-        for i, title in enumerate(headers):
-            rect = QRectF(col_x[i], y, col_w[i], header_h)
-            painter.drawRect(rect)
-            painter.drawText(rect, Qt.AlignCenter, title)
-        y += header_h
+        y = draw_table_header(y)
 
         painter.setFont(table_body_font)
         option = QTextOption()
         option.setWrapMode(QTextOption.WordWrap)
+        page_top = top
         for tx in transactions:
             note_text = tx.note or ""
             note_rect = QRectF(col_x[4] + 4, y + 2, col_w[4] - 8, 1000)
-            note_height = body_fm.boundingRect(note_rect, Qt.TextWordWrap, note_text).height()
+            note_height = body_fm.boundingRect(note_rect.toRect(), Qt.TextWordWrap, note_text).height()
             row_h = max(row_h_base, int(note_height) + 6)
+
+            if y + row_h > bottom_limit(page_top):
+                painter.setFont(footer_font)
+                footer_y = bottom_limit(page_top) + gap(4)
+                for line in (footer_line_1, footer_line_2):
+                    painter.drawText(left, footer_y + footer_fm.ascent(), line)
+                    footer_y += int(footer_fm.height()) + gap(2)
+
+                printer.newPage()
+                page_rect = printer.pageRect(QPrinter.DevicePixel)
+                left = page_rect.left()
+                right = page_rect.right()
+                top = page_rect.top()
+                bottom = page_rect.bottom()
+                width = page_rect.width()
+                page_top = top
+                y = top
+
+                y = draw_table_header(y)
 
             row_rect = QRectF(left, y, width, row_h)
             painter.drawRect(row_rect)
@@ -275,23 +310,18 @@ def export_monthly_report_pdf(
                     painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, text)
 
             y += row_h
-            if y + row_h_base + footer_fm.height() * 2 > bottom:
-                break
+            if y + row_h_base > bottom_limit(page_top):
+                continue
 
-        footer_text = datetime.now().strftime("%Y-%m-%d %H:%M")
-        footer_lines = [
-            f"导出时间：{footer_text}",
-            "本报表由藏帐 HiddenLedger 离线生成，数据未上传网络",
-        ]
-        footer_total_h = int(footer_fm.height() * len(footer_lines) + gap(4))
-        footer_y = max(y + gap(8), bottom - footer_total_h)
+        footer_y = max(y + gap(8), bottom - footer_height())
 
         painter.setFont(footer_font)
-        for line in footer_lines:
+        for line in (footer_line_1, footer_line_2):
             painter.drawText(left, footer_y + footer_fm.ascent(), line)
             footer_y += int(footer_fm.height()) + gap(2)
     finally:
         painter.end()
 
     return output_path
+
 
