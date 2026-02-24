@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from datetime import datetime
 from typing import Iterable
@@ -54,3 +54,45 @@ def delete_transaction(tx_id: int) -> None:
     with get_connection() as conn:
         conn.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
         conn.commit()
+
+
+def get_monthly_totals(start_date: str, end_date: str) -> tuple[int, int]:
+    with get_connection() as conn:
+        income = conn.execute(
+            """
+            SELECT COALESCE(SUM(amount_cents), 0)
+            FROM transactions
+            WHERE type = '收入' AND ts >= ? AND ts < ?
+            """,
+            (start_date, end_date),
+        ).fetchone()[0]
+        expense = conn.execute(
+            """
+            SELECT COALESCE(SUM(amount_cents), 0)
+            FROM transactions
+            WHERE type = '支出' AND ts >= ? AND ts < ?
+            """,
+            (start_date, end_date),
+        ).fetchone()[0]
+    return int(income), int(expense)
+
+
+def get_monthly_top_expense_categories(
+    start_date: str,
+    end_date: str,
+    limit: int = 3,
+) -> list[tuple[str, int]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT category, SUM(amount_cents) AS total
+            FROM transactions
+            WHERE type = '支出' AND ts >= ? AND ts < ?
+            GROUP BY category
+            ORDER BY total DESC
+            LIMIT ?
+            """,
+            (start_date, end_date, limit),
+        ).fetchall()
+    return [(row["category"], int(row["total"])) for row in rows]
+

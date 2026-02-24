@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from dataclasses import dataclass
 
@@ -12,3 +12,5 @@ class Transaction:
     category: str
     note: str
     created_at: str
+
+

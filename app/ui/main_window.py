@@ -1,4 +1,4 @@
-from __future__ import annotations
+ï»¿from __future__ import annotations
 
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtWidgets import (
@@ -18,13 +18,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.services.transaction_service import ValidationError, create_transaction, get_transactions, remove_transaction
+from app.config import EXPORTS_DIR
+from app.services.export_service import export_monthly_summary_pdf
+from app.services.stats_service import MonthlyStats, get_monthly_stats
+from app.services.transaction_service import (
+    ValidationError,
+    create_transaction,
+    get_transactions,
+    remove_transaction,
+)
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("ÀëÏß¼ÇÕËÖúÊÖ")
+        self.setWindowTitle("ç¦»çº¿è®°è´¦åŠ©æ‰‹")
         self.resize(900, 600)
 
         self.tabs = QTabWidget()
@@ -36,6 +44,7 @@ class MainWindow(QMainWindow):
         self._init_export_tab()
 
         self.refresh_list()
+        self.refresh_stats()
 
     def _init_entry_tab(self) -> None:
         self.entry_tab = QWidget()
@@ -46,63 +55,107 @@ class MainWindow(QMainWindow):
         self.input_date.setCalendarPopup(True)
 
         self.input_type = QComboBox()
-        self.input_type.addItems(["ÊÕÈë", "Ö§³ö"])
+        self.input_type.addItems(["æ”¶å…¥", "æ”¯å‡º"])
 
         self.input_amount = QLineEdit()
-        self.input_amount.setPlaceholderText("ÀýÈç£º123.45")
+        self.input_amount.setPlaceholderText("ä¾‹å¦‚ï¼š123.45")
 
         self.input_category = QLineEdit()
-        self.input_category.setPlaceholderText("ÀýÈç£º¹¤×Ê/²ÍÒû")
+        self.input_category.setPlaceholderText("ä¾‹å¦‚ï¼šå·¥èµ„/é¤é¥®")
 
         self.input_note = QLineEdit()
-        self.input_note.setPlaceholderText("¿ÉÑ¡")
+        self.input_note.setPlaceholderText("å¯é€‰")
 
-        form.addRow("ÈÕÆÚ", self.input_date)
-        form.addRow("ÀàÐÍ", self.input_type)
-        form.addRow("½ð¶î", self.input_amount)
-        form.addRow("·ÖÀà", self.input_category)
-        form.addRow("±¸×¢", self.input_note)
+        form.addRow("æ—¥æœŸ", self.input_date)
+        form.addRow("ç±»åž‹", self.input_type)
+        form.addRow("é‡‘é¢", self.input_amount)
+        form.addRow("åˆ†ç±»", self.input_category)
+        form.addRow("å¤‡æ³¨", self.input_note)
 
-        submit_btn = QPushButton("Ìá½»")
+        submit_btn = QPushButton("æäº¤")
         submit_btn.clicked.connect(self._handle_submit)
 
         layout.addLayout(form)
         layout.addWidget(submit_btn, alignment=Qt.AlignLeft)
         layout.addStretch(1)
 
-        self.tabs.addTab(self.entry_tab, "¼ÇÒ»±Ê")
+        self.tabs.addTab(self.entry_tab, "è®°ä¸€ç¬”")
 
     def _init_list_tab(self) -> None:
         self.list_tab = QWidget()
         layout = QVBoxLayout(self.list_tab)
 
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["ÈÕÆÚ", "ÀàÐÍ", "½ð¶î", "·ÖÀà", "±¸×¢"])
+        self.table.setHorizontalHeaderLabels(["æ—¥æœŸ", "ç±»åž‹", "é‡‘é¢", "åˆ†ç±»", "å¤‡æ³¨"])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
 
-        delete_btn = QPushButton("É¾³ýÑ¡ÖÐ")
+        delete_btn = QPushButton("åˆ é™¤é€‰ä¸­")
         delete_btn.clicked.connect(self._handle_delete)
 
         layout.addWidget(self.table)
         layout.addWidget(delete_btn, alignment=Qt.AlignLeft)
 
-        self.tabs.addTab(self.list_tab, "Á÷Ë®")
+        self.tabs.addTab(self.list_tab, "æµæ°´")
 
     def _init_stats_tab(self) -> None:
         self.stats_tab = QWidget()
         layout = QVBoxLayout(self.stats_tab)
-        layout.addWidget(QLabel("Í³¼ÆÒ³Õ¼Î»£¬ºóÐø²¹³ä"), alignment=Qt.AlignCenter)
-        self.tabs.addTab(self.stats_tab, "Í³¼Æ")
+
+        header = QHBoxLayout()
+        self.stats_month = QDateEdit(QDate.currentDate())
+        self.stats_month.setCalendarPopup(True)
+        self.stats_month.setDisplayFormat("yyyy-MM")
+        self.stats_month.dateChanged.connect(self.refresh_stats)
+
+        refresh_btn = QPushButton("åˆ·æ–°")
+        refresh_btn.clicked.connect(self.refresh_stats)
+
+        header.addWidget(QLabel("é€‰æ‹©æœˆä»½"))
+        header.addWidget(self.stats_month)
+        header.addWidget(refresh_btn)
+        header.addStretch(1)
+
+        form = QFormLayout()
+        self.label_income = QLabel("0.00")
+        self.label_expense = QLabel("0.00")
+        self.label_balance = QLabel("0.00")
+        self.label_top = QLabel("æš‚æ— æ”¯å‡º")
+        self.label_top.setWordWrap(True)
+
+        form.addRow("æœ¬æœˆæ”¶å…¥æ€»é¢", self.label_income)
+        form.addRow("æœ¬æœˆæ”¯å‡ºæ€»é¢", self.label_expense)
+        form.addRow("æœ¬æœˆç»“ä½™", self.label_balance)
+        form.addRow("Top3 æ”¯å‡ºç±»åˆ«", self.label_top)
+
+        layout.addLayout(header)
+        layout.addLayout(form)
+        layout.addStretch(1)
+
+        self.tabs.addTab(self.stats_tab, "ç»Ÿè®¡")
 
     def _init_export_tab(self) -> None:
         self.export_tab = QWidget()
         layout = QVBoxLayout(self.export_tab)
-        layout.addWidget(QLabel("µ¼³ö¹¦ÄÜÕ¼Î»"), alignment=Qt.AlignCenter)
-        layout.addWidget(QPushButton("µ¼³ö"), alignment=Qt.AlignCenter)
-        self.tabs.addTab(self.export_tab, "µ¼³ö")
+
+        header = QHBoxLayout()
+        self.export_month = QDateEdit(QDate.currentDate())
+        self.export_month.setCalendarPopup(True)
+        self.export_month.setDisplayFormat("yyyy-MM")
+        header.addWidget(QLabel("é€‰æ‹©æœˆä»½"))
+        header.addWidget(self.export_month)
+        header.addStretch(1)
+
+        export_btn = QPushButton("å¯¼å‡ºå®¶åº­ç¾¤å±•ç¤ºç‰ˆ")
+        export_btn.clicked.connect(self._handle_export)
+
+        layout.addLayout(header)
+        layout.addWidget(export_btn, alignment=Qt.AlignLeft)
+        layout.addStretch(1)
+
+        self.tabs.addTab(self.export_tab, "å¯¼å‡º")
 
     def _handle_submit(self) -> None:
         ts = self.input_date.date().toString("yyyy-MM-dd")
@@ -114,21 +167,22 @@ class MainWindow(QMainWindow):
         try:
             create_transaction(ts, type_, amount_text, category, note)
         except ValidationError as exc:
-            QMessageBox.warning(self, "ÌáÊ¾", str(exc))
+            QMessageBox.warning(self, "æç¤º", str(exc))
             return
         except Exception as exc:
-            QMessageBox.critical(self, "´íÎó", f"Ð´ÈëÊ§°Ü£º{exc}")
+            QMessageBox.critical(self, "é”™è¯¯", f"å†™å…¥å¤±è´¥ï¼š{exc}")
             return
 
         self.input_amount.clear()
         self.input_note.clear()
         self.refresh_list()
-        QMessageBox.information(self, "³É¹¦", "ÒÑ±£´æ")
+        self.refresh_stats()
+        QMessageBox.information(self, "æˆåŠŸ", "å·²ä¿å­˜")
 
     def _handle_delete(self) -> None:
         row = self.table.currentRow()
         if row < 0:
-            QMessageBox.information(self, "ÌáÊ¾", "ÇëÏÈÑ¡ÔñÒ»Ìõ¼ÇÂ¼")
+            QMessageBox.information(self, "æç¤º", "è¯·å…ˆé€‰æ‹©ä¸€æ¡è®°å½•")
             return
         tx_id_item = self.table.item(row, 0)
         if tx_id_item is None:
@@ -137,9 +191,51 @@ class MainWindow(QMainWindow):
         try:
             remove_transaction(tx_id)
         except Exception as exc:
-            QMessageBox.critical(self, "´íÎó", f"É¾³ýÊ§°Ü£º{exc}")
+            QMessageBox.critical(self, "é”™è¯¯", f"åˆ é™¤å¤±è´¥ï¼š{exc}")
             return
         self.refresh_list()
+        self.refresh_stats()
+
+    def _handle_export(self) -> None:
+        year, month = self._get_year_month(self.export_month)
+        stats = get_monthly_stats(year, month)
+        if stats.income_cents == 0 and stats.expense_cents == 0:
+            QMessageBox.information(self, "æç¤º", "è¯¥æœˆæ— æ•°æ®ï¼Œæ— æ³•å¯¼å‡º")
+            return
+        try:
+            output_path = export_monthly_summary_pdf(stats, EXPORTS_DIR)
+        except Exception as exc:
+            QMessageBox.critical(self, "é”™è¯¯", f"å¯¼å‡ºå¤±è´¥ï¼š{exc}")
+            return
+        QMessageBox.information(self, "æˆåŠŸ", f"å·²å¯¼å‡ºï¼š{output_path}")
+
+    def _get_year_month(self, date_edit: QDateEdit) -> tuple[int, int]:
+        date = date_edit.date()
+        return date.year(), date.month()
+
+    def _format_amount(self, cents: int) -> str:
+        return f"{cents / 100:.2f}"
+
+    def refresh_stats(self) -> None:
+        year, month = self._get_year_month(self.stats_month)
+        stats = get_monthly_stats(year, month)
+        self._render_stats(stats)
+
+    def _render_stats(self, stats: MonthlyStats) -> None:
+        self.label_income.setText(self._format_amount(stats.income_cents))
+        self.label_expense.setText(self._format_amount(stats.expense_cents))
+        self.label_balance.setText(self._format_amount(stats.balance_cents))
+
+        if not stats.top_expense:
+            self.label_top.setText("æš‚æ— æ”¯å‡º")
+            return
+
+        lines = []
+        for category, amount_cents, ratio in stats.top_expense:
+            lines.append(
+                f"{category}: {self._format_amount(amount_cents)} å…ƒ ({ratio * 100:.1f}%)"
+            )
+        self.label_top.setText("\n".join(lines))
 
     def refresh_list(self) -> None:
         transactions = list(get_transactions())
@@ -159,3 +255,4 @@ class MainWindow(QMainWindow):
                 self.table.setItem(row_index, col, item)
 
         self.table.resizeColumnsToContents()
+

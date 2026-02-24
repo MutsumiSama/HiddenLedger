@@ -1,10 +1,10 @@
-from __future__ import annotations
+ï»¿from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from app.db import dao
 
-VALID_TYPES = {"ÊÕÈë", "Ö§³ö"}
+VALID_TYPES = {"æ”¶å…¥", "æ”¯å‡º"}
 
 
 class ValidationError(ValueError):
@@ -13,13 +13,13 @@ class ValidationError(ValueError):
 
 def _parse_amount_cents(amount_text: str) -> int:
     if not amount_text.strip():
-        raise ValidationError("½ğ¶î²»ÄÜÎª¿Õ")
+        raise ValidationError("é‡‘é¢ä¸èƒ½ä¸ºç©º")
     try:
         value = Decimal(amount_text)
     except InvalidOperation as exc:
-        raise ValidationError("½ğ¶î¸ñÊ½²»ÕıÈ·") from exc
+        raise ValidationError("é‡‘é¢æ ¼å¼ä¸æ­£ç¡®") from exc
     if value <= 0:
-        raise ValidationError("½ğ¶î±ØĞë´óÓÚ 0")
+        raise ValidationError("é‡‘é¢å¿…é¡»å¤§äº 0")
     cents = (value * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     return int(cents)
 
@@ -32,11 +32,11 @@ def create_transaction(
     note: str,
 ) -> int:
     if type_ not in VALID_TYPES:
-        raise ValidationError("ÀàĞÍ±ØĞëÎªÊÕÈë»òÖ§³ö")
+        raise ValidationError("ç±»å‹å¿…é¡»ä¸ºæ”¶å…¥æˆ–æ”¯å‡º")
     if not ts:
-        raise ValidationError("ÈÕÆÚ²»ÄÜÎª¿Õ")
+        raise ValidationError("æ—¥æœŸä¸èƒ½ä¸ºç©º")
     amount_cents = _parse_amount_cents(amount_text)
-    category = category.strip() or "Î´·ÖÀà"
+    category = category.strip() or "æœªåˆ†ç±»"
     note = note.strip()
     return dao.insert_transaction(ts, type_, amount_cents, category, note)
 
@@ -47,3 +47,5 @@ def get_transactions():
 
 def remove_transaction(tx_id: int) -> None:
     dao.delete_transaction(tx_id)
+
+

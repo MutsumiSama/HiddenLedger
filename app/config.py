@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import os
 from pathlib import Path
@@ -18,3 +18,5 @@ def ensure_runtime_dirs() -> None:
 def get_db_path() -> Path:
     default_path = DB_DIR / "ledger.sqlite3"
     return Path(os.getenv("LEDGER_DB_PATH", default_path))
+
+
