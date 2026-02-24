@@ -133,6 +133,8 @@ def _build_report_html(
     else:
         top_lines.append("<li>暂无支出</li>")
 
+    top_items_html = "\n".join(top_lines)
+
     rows = []
     for tx in transactions:
         rows.append(
@@ -144,6 +146,9 @@ def _build_report_html(
             f"<td class='note'>{escape(tx.note) if tx.note else ''}</td>"
             "</tr>"
         )
+    rows_html = "\n".join(rows)
+    if not rows_html:
+        rows_html = '<tr><td colspan="5" style="text-align:center;">本月暂无记录</td></tr>'
 
     month_text = f"{stats.year:04d}年{stats.month:02d}月"
     income_text = _format_amount(stats.income_cents)
