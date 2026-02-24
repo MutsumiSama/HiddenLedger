@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from app.db import dao
@@ -43,6 +44,15 @@ def create_transaction(
 
 def get_transactions():
     return dao.list_transactions()
+
+
+def get_transactions_for_month(year: int, month: int):
+    start = date(year, month, 1)
+    if month == 12:
+        end = date(year + 1, 1, 1)
+    else:
+        end = date(year, month + 1, 1)
+    return dao.list_transactions_in_range(start.isoformat(), end.isoformat())
 
 
 def remove_transaction(tx_id: int) -> None:

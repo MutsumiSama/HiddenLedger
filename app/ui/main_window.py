@@ -1,10 +1,12 @@
 ﻿from __future__ import annotations
 
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt, QDate, QTimer
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -20,11 +22,11 @@ from PySide6.QtWidgets import (
 
 from app.config import EXPORTS_DIR
 from app.services.export_service import export_monthly_summary_pdf
-from app.services.stats_service import MonthlyStats, get_monthly_stats
+from app.services.stats_service import get_monthly_stats
 from app.services.transaction_service import (
     ValidationError,
     create_transaction,
-    get_transactions,
+    get_transactions_for_month,
     remove_transaction,
 )
 
@@ -33,22 +35,73 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("离线记账助手")
-        self.resize(900, 600)
+        self.resize(1100, 700)
 
-        self.tabs = QTabWidget()
-        self.setCentralWidget(self.tabs)
+        self.last_type = "收入"
 
-        self._init_entry_tab()
-        self._init_list_tab()
-        self._init_stats_tab()
-        self._init_export_tab()
+        self.main_widget = QWidget()
+        self.setCentralWidget(self.main_widget)
+        main_layout = QVBoxLayout(self.main_widget)
 
-        self.refresh_list()
-        self.refresh_stats()
+        self._init_overview(main_layout)
+        self._init_work_area(main_layout)
+        self._init_more_tabs(main_layout)
 
-    def _init_entry_tab(self) -> None:
-        self.entry_tab = QWidget()
-        layout = QVBoxLayout(self.entry_tab)
+        self.refresh_workbench()
+        QTimer.singleShot(0, self.input_amount.setFocus)
+
+    def _init_overview(self, parent_layout: QVBoxLayout) -> None:
+        self.overview_box = QGroupBox("本月概览")
+        layout = QHBoxLayout(self.overview_box)
+
+        self.overview_income_value = QLabel("0.00")
+        self.overview_expense_value = QLabel("0.00")
+        self.overview_profit_value = QLabel("0.00")
+
+        big_font = QFont("Microsoft YaHei", 18, QFont.Bold)
+        for label in (
+            self.overview_income_value,
+            self.overview_expense_value,
+            self.overview_profit_value,
+        ):
+            label.setFont(big_font)
+
+        layout.addLayout(self._build_metric("本月收入总额", self.overview_income_value))
+        layout.addLayout(self._build_metric("本月支出总额", self.overview_expense_value))
+        layout.addLayout(self._build_metric("本月利润", self.overview_profit_value))
+
+        parent_layout.addWidget(self.overview_box)
+
+    def _build_metric(self, title: str, value_label: QLabel) -> QVBoxLayout:
+        layout = QVBoxLayout()
+        title_label = QLabel(title)
+        title_label.setAlignment(Qt.AlignCenter)
+        value_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title_label)
+        layout.addWidget(value_label)
+        return layout
+
+    def _init_work_area(self, parent_layout: QVBoxLayout) -> None:
+        content_layout = QHBoxLayout()
+
+        table_box = QGroupBox("本月流水")
+        table_layout = QVBoxLayout(table_box)
+
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["日期", "类型", "金额", "类别", "备注"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+
+        self.delete_btn = QPushButton("删除选中")
+        self.delete_btn.clicked.connect(self._handle_delete)
+
+        table_layout.addWidget(self.table)
+        table_layout.addWidget(self.delete_btn, alignment=Qt.AlignLeft)
+
+        entry_box = QGroupBox("快速录入")
+        entry_layout = QVBoxLayout(entry_box)
 
         form = QFormLayout()
         self.input_date = QDateEdit(QDate.currentDate())
@@ -56,6 +109,7 @@ class MainWindow(QMainWindow):
 
         self.input_type = QComboBox()
         self.input_type.addItems(["收入", "支出"])
+        self.input_type.setCurrentText(self.last_type)
 
         self.input_amount = QLineEdit()
         self.input_amount.setPlaceholderText("例如：123.45")
@@ -69,93 +123,47 @@ class MainWindow(QMainWindow):
         form.addRow("日期", self.input_date)
         form.addRow("类型", self.input_type)
         form.addRow("金额", self.input_amount)
-        form.addRow("分类", self.input_category)
+        form.addRow("类别", self.input_category)
         form.addRow("备注", self.input_note)
 
-        submit_btn = QPushButton("提交")
-        submit_btn.clicked.connect(self._handle_submit)
+        self.submit_btn = QPushButton("提交")
+        self.submit_btn.setDefault(True)
+        self.submit_btn.clicked.connect(self._handle_submit)
+        self.input_amount.returnPressed.connect(self._handle_submit)
+        self.input_category.returnPressed.connect(self._handle_submit)
+        self.input_note.returnPressed.connect(self._handle_submit)
 
-        layout.addLayout(form)
-        layout.addWidget(submit_btn, alignment=Qt.AlignLeft)
-        layout.addStretch(1)
+        self.export_btn = QPushButton("导出本月家庭群展示版")
+        self.export_btn.clicked.connect(self._handle_export_current_month)
 
-        self.tabs.addTab(self.entry_tab, "记一笔")
+        entry_layout.addLayout(form)
+        entry_layout.addWidget(self.submit_btn)
+        entry_layout.addWidget(self.export_btn)
+        entry_layout.addStretch(1)
 
-    def _init_list_tab(self) -> None:
-        self.list_tab = QWidget()
-        layout = QVBoxLayout(self.list_tab)
+        content_layout.addWidget(table_box, stretch=3)
+        content_layout.addWidget(entry_box, stretch=2)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["日期", "类型", "金额", "分类", "备注"])
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SingleSelection)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        parent_layout.addLayout(content_layout)
 
-        delete_btn = QPushButton("删除选中")
-        delete_btn.clicked.connect(self._handle_delete)
+    def _init_more_tabs(self, parent_layout: QVBoxLayout) -> None:
+        more_box = QGroupBox("更多")
+        layout = QVBoxLayout(more_box)
 
-        layout.addWidget(self.table)
-        layout.addWidget(delete_btn, alignment=Qt.AlignLeft)
+        tabs = QTabWidget()
+        stats_tab = QWidget()
+        stats_layout = QVBoxLayout(stats_tab)
+        stats_layout.addWidget(QLabel("统计页占位，后续补充"), alignment=Qt.AlignCenter)
 
-        self.tabs.addTab(self.list_tab, "流水")
+        export_tab = QWidget()
+        export_layout = QVBoxLayout(export_tab)
+        export_layout.addWidget(QLabel("导出页占位，已在工作台提供导出入口"), alignment=Qt.AlignCenter)
 
-    def _init_stats_tab(self) -> None:
-        self.stats_tab = QWidget()
-        layout = QVBoxLayout(self.stats_tab)
+        tabs.addTab(stats_tab, "统计")
+        tabs.addTab(export_tab, "导出")
 
-        header = QHBoxLayout()
-        self.stats_month = QDateEdit(QDate.currentDate())
-        self.stats_month.setCalendarPopup(True)
-        self.stats_month.setDisplayFormat("yyyy-MM")
-        self.stats_month.dateChanged.connect(self.refresh_stats)
-
-        refresh_btn = QPushButton("刷新")
-        refresh_btn.clicked.connect(self.refresh_stats)
-
-        header.addWidget(QLabel("选择月份"))
-        header.addWidget(self.stats_month)
-        header.addWidget(refresh_btn)
-        header.addStretch(1)
-
-        form = QFormLayout()
-        self.label_income = QLabel("0.00")
-        self.label_expense = QLabel("0.00")
-        self.label_balance = QLabel("0.00")
-        self.label_top = QLabel("暂无支出")
-        self.label_top.setWordWrap(True)
-
-        form.addRow("本月收入总额", self.label_income)
-        form.addRow("本月支出总额", self.label_expense)
-        form.addRow("本月结余", self.label_balance)
-        form.addRow("Top3 支出类别", self.label_top)
-
-        layout.addLayout(header)
-        layout.addLayout(form)
-        layout.addStretch(1)
-
-        self.tabs.addTab(self.stats_tab, "统计")
-
-    def _init_export_tab(self) -> None:
-        self.export_tab = QWidget()
-        layout = QVBoxLayout(self.export_tab)
-
-        header = QHBoxLayout()
-        self.export_month = QDateEdit(QDate.currentDate())
-        self.export_month.setCalendarPopup(True)
-        self.export_month.setDisplayFormat("yyyy-MM")
-        header.addWidget(QLabel("选择月份"))
-        header.addWidget(self.export_month)
-        header.addStretch(1)
-
-        export_btn = QPushButton("导出家庭群展示版")
-        export_btn.clicked.connect(self._handle_export)
-
-        layout.addLayout(header)
-        layout.addWidget(export_btn, alignment=Qt.AlignLeft)
-        layout.addStretch(1)
-
-        self.tabs.addTab(self.export_tab, "导出")
+        layout.addWidget(tabs)
+        parent_layout.addWidget(more_box)
 
     def _handle_submit(self) -> None:
         ts = self.input_date.date().toString("yyyy-MM-dd")
@@ -173,10 +181,12 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "错误", f"写入失败：{exc}")
             return
 
+        self.last_type = type_
         self.input_amount.clear()
         self.input_note.clear()
-        self.refresh_list()
-        self.refresh_stats()
+        self.input_amount.setFocus()
+
+        self.refresh_workbench()
         QMessageBox.information(self, "成功", "已保存")
 
     def _handle_delete(self) -> None:
@@ -184,21 +194,24 @@ class MainWindow(QMainWindow):
         if row < 0:
             QMessageBox.information(self, "提示", "请先选择一条记录")
             return
+
         tx_id_item = self.table.item(row, 0)
-        if tx_id_item is None:
+        tx_id = tx_id_item.data(Qt.UserRole) if tx_id_item else None
+        if not tx_id:
+            QMessageBox.information(self, "提示", "当前没有可删除的记录")
             return
-        tx_id = int(self.table.item(row, 0).data(Qt.UserRole))
+
         try:
-            remove_transaction(tx_id)
+            remove_transaction(int(tx_id))
         except Exception as exc:
             QMessageBox.critical(self, "错误", f"删除失败：{exc}")
             return
-        self.refresh_list()
-        self.refresh_stats()
 
-    def _handle_export(self) -> None:
-        year, month = self._get_year_month(self.export_month)
-        stats = get_monthly_stats(year, month)
+        self.refresh_workbench()
+
+    def _handle_export_current_month(self) -> None:
+        date = QDate.currentDate()
+        stats = get_monthly_stats(date.year(), date.month())
         if stats.income_cents == 0 and stats.expense_cents == 0:
             QMessageBox.information(self, "提示", "该月无数据，无法导出")
             return
@@ -209,42 +222,36 @@ class MainWindow(QMainWindow):
             return
         QMessageBox.information(self, "成功", f"已导出：{output_path}")
 
-    def _get_year_month(self, date_edit: QDateEdit) -> tuple[int, int]:
-        date = date_edit.date()
-        return date.year(), date.month()
+    def refresh_workbench(self) -> None:
+        date = QDate.currentDate()
+        stats = get_monthly_stats(date.year(), date.month())
+        self.overview_income_value.setText(self._format_amount(stats.income_cents))
+        self.overview_expense_value.setText(self._format_amount(stats.expense_cents))
+        self.overview_profit_value.setText(self._format_amount(stats.balance_cents))
 
-    def _format_amount(self, cents: int) -> str:
-        return f"{cents / 100:.2f}"
+        transactions = list(get_transactions_for_month(date.year(), date.month()))
+        self._render_table(transactions)
 
-    def refresh_stats(self) -> None:
-        year, month = self._get_year_month(self.stats_month)
-        stats = get_monthly_stats(year, month)
-        self._render_stats(stats)
+    def _render_table(self, transactions) -> None:
+        self.table.clearSpans()
+        self.table.clearContents()
 
-    def _render_stats(self, stats: MonthlyStats) -> None:
-        self.label_income.setText(self._format_amount(stats.income_cents))
-        self.label_expense.setText(self._format_amount(stats.expense_cents))
-        self.label_balance.setText(self._format_amount(stats.balance_cents))
-
-        if not stats.top_expense:
-            self.label_top.setText("暂无支出")
+        if not transactions:
+            self.table.setRowCount(1)
+            placeholder = QTableWidgetItem("本月暂无流水")
+            placeholder.setFlags(Qt.ItemIsEnabled)
+            placeholder.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(0, 0, placeholder)
+            self.table.setSpan(0, 0, 1, self.table.columnCount())
+            self.delete_btn.setEnabled(False)
             return
 
-        lines = []
-        for category, amount_cents, ratio in stats.top_expense:
-            lines.append(
-                f"{category}: {self._format_amount(amount_cents)} 元 ({ratio * 100:.1f}%)"
-            )
-        self.label_top.setText("\n".join(lines))
-
-    def refresh_list(self) -> None:
-        transactions = list(get_transactions())
         self.table.setRowCount(len(transactions))
         for row_index, tx in enumerate(transactions):
             date_item = QTableWidgetItem(tx.ts)
             date_item.setData(Qt.UserRole, tx.id)
             type_item = QTableWidgetItem(tx.type)
-            amount_item = QTableWidgetItem(f"{tx.amount_cents / 100:.2f}")
+            amount_item = QTableWidgetItem(self._format_amount(tx.amount_cents))
             category_item = QTableWidgetItem(tx.category)
             note_item = QTableWidgetItem(tx.note)
 
@@ -255,4 +262,7 @@ class MainWindow(QMainWindow):
                 self.table.setItem(row_index, col, item)
 
         self.table.resizeColumnsToContents()
+        self.delete_btn.setEnabled(True)
 
+    def _format_amount(self, cents: int) -> str:
+        return f"{cents / 100:.2f}"

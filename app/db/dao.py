@@ -56,6 +56,31 @@ def delete_transaction(tx_id: int) -> None:
         conn.commit()
 
 
+def list_transactions_in_range(start_date: str, end_date: str) -> Iterable[Transaction]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, ts, type, amount_cents, category, note, created_at
+            FROM transactions
+            WHERE ts >= ? AND ts < ?
+            ORDER BY ts DESC, id DESC
+            """,
+            (start_date, end_date),
+        ).fetchall()
+    return [
+        Transaction(
+            id=row["id"],
+            ts=row["ts"],
+            type=row["type"],
+            amount_cents=row["amount_cents"],
+            category=row["category"],
+            note=row["note"],
+            created_at=row["created_at"],
+        )
+        for row in rows
+    ]
+
+
 def get_monthly_totals(start_date: str, end_date: str) -> tuple[int, int]:
     with get_connection() as conn:
         income = conn.execute(
